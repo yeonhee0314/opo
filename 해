@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+// 풀 생성, 투표 -> 참가비 ETH 0.0001
+// 후보자 생성 -> 풀 생성자만 가능
+// 풀에 쌓인 이더 출금 기능 (풀 생성자만 가능)
+
+contract Vote {
+    uint256 poolCount;
+    uint256 constant ETH_FEE = 1 wei;
+    
+    mapping(uint256 => Pool) pools;
+    mapping(uint256 => uint256) public poolBalances;
+    mapping(uint256 => mapping(address => bool)) hasVoted;
+
+    error AlreadyVoted();
+    error ManyCandidates();
+
+    struct candidate {
+        string name;
+        uint256 votes;
+    }
+    
+    struct Pool {
+        address creator;
+        string title;
+        uint256 endTime;
+        candidate[] candidates;
+    }
+
+    modifier isOwner(uint256 poolId) {
+        require(pools[poolId].creator == msg.sender, "you not owner");
+        _;
+    }
+
+    // 투표 풀 생성 함수
+    function createPool(
+        string calldata title,
+        uint256 duration
+    ) external payable returns(uint256) {
+        require(msg.value != ETH_FEE, "wrong fee");
+        poolCount++;
+
+        poolBalances[poolCount] += msg.value;
+
+        Pool storage p = pools[poolCount];
+        p.title = title;
+        p.endTime = block.timestamp + duration;
+        p.creator = msg.sender;
+
+        return poolCount;
+    }
+
+    // 후보자 등록 함수
+    function addCandidate(uint256 poolId, string calldata name) external isOwner(poolId)returns(uint256) {
+        Pool storage p = pools[poolId];
+        if (p.candidates.length >= 5) revert ManyCandidates();
+        p.candidates.push(
+            candidate({
+                name: name,
+                votes: 0
+            })
+        );
+
+        return p.candidates.length - 1;
+    }
+
+    // 투표 함수
+    function vote(uint256 poolId, uint256 candidateId) payable external {
+        require(msg.value != ETH_FEE, "wrong fee");
+        if (hasVoted[poolId][msg.sender]) revert AlreadyVoted();
+        
+        poolBalances[poolId] += msg.value;
+
+        Pool storage p = pools[poolId];
+        p.candidates[candidateId].votes++;
+        hasVoted[poolId][msg.sender] = true;
+    }
+    
+    // 투표 풀 조회 함수
+    function getPool(uint256 poolId) view external returns (
+        address creator,
+        string memory title,
+        uint256 endTime,
+        candidate[] memory candidates
+    ) {
+        Pool storage p = pools[poolId];
+
+        creator = p.creator;
+        title = p.title;
+        endTime = p.endTime;
+        candidates = p.candidates;
+    }
+
+    function withdraw(uint256 poolId) external isOwner(poolId){
+        uint256 amount = poolBalances[poolId];
+        require(amount != 0, "NothingToWithdraw");
+
+        poolBalances[poolId] = 0;
+        (bool ok, ) = payable(msg.sender).call{value: amount}("");
+        require(ok, "transfer failed");
+    }
+}
